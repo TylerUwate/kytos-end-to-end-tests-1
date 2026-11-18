@@ -42,7 +42,7 @@ python3 scripts/setup_kafka.py
 
 date
 
-python3 -m pytest $TESTS -k "test_04_napp_delete_topic_pattern" --reruns $RERUNS -r fEr
+python3 -m pytest $TESTS -k "test_02_napp_get_topics" -s --reruns $RERUNS -r fEr
 #tail -f
 
 # only run specific test

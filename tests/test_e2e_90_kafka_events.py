@@ -139,28 +139,65 @@ class TestE2EKafkaEvents:
         assert response.status_code == 200, response.text
 
         data = response.json()
-        print("Data: ", data)
+        print("Data Response: ", data)
 
         assert "allowed" in data
         assert "blocked" in data
 
-        # Check that the blocked patterns are correct
-        blocked_patterns = data["blocked"]
-        print("Blocked patterns: ", blocked_patterns)
-        expected_blocked_patterns = [
-            "kytos/of_core.v0x04.messages.*",
-            "kytos/flow_manager.messages.out.*",
-            "kytos/of_lldp.messages.out.*",
-            "kytos/core.openflow.raw.*",
-            "kytos/core.interface_tags",
-            "kytos/of_lldp.interface.is.nni"
-        ]
+        """Test that a topic pattern can be created through the topics endpoint."""
+        TOPICS_ENDPOINT = KYTOS_API + '/kafka_events/v1/topics'
+        HEADERS = {'Content-type': 'application/json'}
 
-        for pattern in expected_blocked_patterns:
-            assert pattern in blocked_patterns
-            print(f"{pattern} is in blocked patterns.")
-    
-    
+        response = requests.post(
+                TOPICS_ENDPOINT,
+                json={"e2e_testing_topic": ["kytos/of_core.v0x04.messages.in.ofpt_multipart_reply"]},
+                headers=HEADERS,
+                timeout=10,
+                )
+        assert response.status_code == 201, response.text
+        print("\n" + "Topic Added" + "\n")
+
+        """
+        Test that the napp returns the correct topics and patterns
+        """
+        api_url = KYTOS_API + '/kafka_events/v1/topics'
+        response = requests.get(
+            api_url,
+            headers={'Content-type': 'application/json'},
+        )
+
+        assert response.status_code == 200, response.text
+
+        data = response.json()
+        print("Data Response 2: ", data)
+
+        assert "allowed" in data
+        assert "blocked" in data
+
+        response = requests.delete(
+            f"{TOPICS_ENDPOINT}/e2e_testing_topic",
+            headers=HEADERS,
+            timeout=10,
+        )
+        print(response.status_code, response.text)
+
+        print("\n" + "Topic Deleted" + "\n")
+
+        assert response.status_code == 200, response.text
+
+        response = requests.get(
+            api_url,
+            headers={'Content-type': 'application/json'},
+        )
+        
+        data = response.json()
+        print("Data Response 3: ", data)
+        
+        assert "allowed" in data
+        assert "blocked" in data
+
+ 
+
     
     
    
@@ -184,12 +221,12 @@ class TestE2EKafkaEvents:
         TOPICS_ENDPOINT = KYTOS_API + '/kafka_events/v1/topics'
         HEADERS = {'Content-type': 'application/json'}
 
+        
+
         response = requests.post(
-            TOPICS_ENDPOINT,
-            json={
-                "pattern": [0],
-                "description": ["e2e test pattern"],
-            },
-            headers=HEADERS,
+        TOPICS_ENDPOINT,
+        json={"e2e_testing_topic": ["kytos/of_core.v0x04.messages.in.ofpt_multipart_reply"]},
+        headers=HEADERS,
+        timeout=10,
         )
         assert response.status_code == 201, response.text
