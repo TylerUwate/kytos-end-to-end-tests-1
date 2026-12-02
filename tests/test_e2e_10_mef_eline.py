@@ -2,6 +2,7 @@ import json
 import re
 import os
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta
 
 import pytest
@@ -595,17 +596,16 @@ class TestE2EMefEline:
 
         time.sleep(10)
 
-        # Each switch must have BASIC_FLOWS + 02 for the EVC:
-        #  - 2 for current path (ingress + egress)
-        #  - (there will be no failover path)
+        # The UNI switches (s1, s3) hold 3 EVC flows: ingress, egress and
+        # the pre-installed backup standby (EP041)
         s1, s2, s3 = self.net.net.get('s1', 's2', 's3')
         flows_s1 = s1.dpctl('dump-flows')
         flows_s2 = s2.dpctl('dump-flows')
         flows_s3 = s3.dpctl('dump-flows')
 
-        assert len(flows_s1.splitlines()) == BASIC_FLOWS + 2, flows_s1
+        assert len(flows_s1.splitlines()) == BASIC_FLOWS + 3, flows_s1
         assert len(flows_s2.splitlines()) == BASIC_FLOWS + 2, flows_s2
-        assert len(flows_s3.splitlines()) == BASIC_FLOWS + 2, flows_s3
+        assert len(flows_s3.splitlines()) == BASIC_FLOWS + 3, flows_s3
 
         # Command to up/down links to test if back-up path is taken
         self.net.net.configLinkStatus('s1', 's2', 'down')
@@ -636,9 +636,9 @@ class TestE2EMefEline:
         self.net.net.configLinkStatus('s1', 's2', 'up')
 
         assert ', 0% packet loss,' in result
-        assert len(flows_s1.splitlines()) == BASIC_FLOWS + 2
-        assert len(flows_s2.splitlines()) == BASIC_FLOWS
-        assert len(flows_s3.splitlines()) == BASIC_FLOWS + 2
+        assert len(flows_s1.splitlines()) == BASIC_FLOWS + 3
+        assert len(flows_s2.splitlines()) == BASIC_FLOWS + 2
+        assert len(flows_s3.splitlines()) == BASIC_FLOWS + 3
 
     def test_055_delete_evc_after_restart_kytos_and_no_switch_reconnected(self):
         api_url = KYTOS_API + '/mef_eline/v2/evc/'
@@ -1334,14 +1334,20 @@ class TestE2EMefEline:
 
         assert data['active'] is False
         assert data['enabled'] is True
-        assert not data['current_path']
+        assert data['current_path']
+        assert data['current_path'][0]['status'] == 'DOWN'
 
         current_path = []
         for _path in data['current_path']:
             current_path.append({"endpoint_a": {"id": _path['endpoint_a']['id']},
                           "endpoint_b": {"id": _path['endpoint_b']['id']}})
     
-        expected_path = []
+        expected_path = [
+            {
+                "endpoint_a": {"id": "00:00:00:00:00:00:00:01:3"},
+                "endpoint_b": {"id": "00:00:00:00:00:00:00:02:2"}
+            }
+        ]
 
         assert current_path == expected_path
 
@@ -2053,6 +2059,64 @@ class TestE2EMefEline:
         assert "test" in data[evc_1_id]["metadata"]
         assert "test" in data[evc_2_id]["metadata"]
 
+    def test_215_concurrent_single_and_bulk_metadata(self):
+        """Test concurrent clients adding EVC metadata with both
+        /v2/evc/{circuit_id}/metadata and /v2/evc/metadata on POST
+        supported by:
+            /api/kytos/mef_eline/v2/evc/{circuit_id} on GET
+            /api/kytos/mef_eline/v2/evc/{circuit_id}/metadata on GET
+        """
+        evc_ids = [self.create_evc(100), self.create_evc(101)]
+        time.sleep(10)
+
+        n_clients, n_requests = 20, 5
+
+        def client(i):
+            for j in range(n_requests):
+                evc_id = evc_ids[(i + j) % len(evc_ids)]
+                api_url = f"{KYTOS_API}/mef_eline/v2/evc/{evc_id}/metadata"
+                response = requests.post(
+                    api_url, json={f"single_{i}_{j}": j}, timeout=30
+                )
+                assert response.status_code == 201, response.text
+
+                api_url = f"{KYTOS_API}/mef_eline/v2/evc/metadata"
+                payload = {"circuit_ids": evc_ids, f"bulk_{i}_{j}": j}
+                response = requests.post(api_url, json=payload, timeout=30)
+                assert response.status_code == 201, response.text
+
+        with ThreadPoolExecutor(max_workers=n_clients) as executor:
+            futures = [executor.submit(client, i) for i in range(n_clients)]
+            for future in as_completed(futures):
+                future.result()
+
+        expected = {evc_id: {} for evc_id in evc_ids}
+        for i in range(n_clients):
+            for j in range(n_requests):
+                expected[evc_ids[(i + j) % len(evc_ids)]][f"single_{i}_{j}"] = j
+                for evc_id in evc_ids:
+                    expected[evc_id][f"bulk_{i}_{j}"] = j
+
+        def assert_metadata():
+            for evc_id in evc_ids:
+                api_url = f"{KYTOS_API}/mef_eline/v2/evc/{evc_id}"
+                response = requests.get(api_url)
+                assert response.status_code == 200, response.text
+                stored = response.json()["metadata"]
+                diff = set(expected[evc_id].items()) ^ set(stored.items())
+                assert stored == expected[evc_id], f"stored diff: {diff}"
+
+                api_url = f"{KYTOS_API}/mef_eline/v2/evc/{evc_id}/metadata"
+                response = requests.get(api_url)
+                assert response.status_code == 200, response.text
+                in_memory = response.json()["metadata"]
+                diff = set(expected[evc_id].items()) ^ set(in_memory.items())
+                assert in_memory == expected[evc_id], f"in memory diff: {diff}"
+
+        assert_metadata()
+        self.restart()
+        assert_metadata()
+
     def test_300_inter_evc_dynamic_uni_status(self):
         """Test UNI status for a dynamic inter EVC."""
         api_url = KYTOS_API + '/mef_eline/v2/evc/'
@@ -2181,13 +2245,13 @@ class TestE2EMefEline:
         assert not data["active"]
         assert data["current_path"]
 
-        # shutdown NNI too, current_path should be gone too
+        # shutdown NNI too, current_path is kept (EP041)
         self.net.net.configLinkStatus('s3', 's1', 'down')
         time.sleep(10)
         response = requests.get(api_url + evc1)
         data = response.json()
         assert not data["active"]
-        assert not data["current_path"]
+        assert data["current_path"]
 
         # bring up UNI a, it shouldn't activate yet, since NNI is down
         self.net.net.configLinkStatus('s1', 'h11', 'up')
@@ -2195,7 +2259,7 @@ class TestE2EMefEline:
         response = requests.get(api_url + evc1)
         data = response.json()
         assert not data["active"]
-        assert not data["current_path"]
+        assert data["current_path"]
 
         # bring up NNI, it should activate
         self.net.net.configLinkStatus('s3', 's1', 'up')
@@ -2212,7 +2276,7 @@ class TestE2EMefEline:
         response = requests.get(api_url + evc1)
         data = response.json()
         assert not data["active"]
-        assert not data["current_path"]
+        assert data["current_path"]
 
         # bring up NNI, it shouldn't activate since UNI is still down
         self.net.net.configLinkStatus('s3', 's1', 'up')
