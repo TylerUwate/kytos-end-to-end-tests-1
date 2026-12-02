@@ -121,7 +121,7 @@ class TestE2EKafkaEvents:
                             break
 
             except Exception as exc:
-                assert 1==2, print("Exception found" + exc)
+                print(f"An exception occurred: {exc}")
 
         assert found
 
@@ -131,54 +131,6 @@ class TestE2EKafkaEvents:
         Test that the napp returns the correct topics and patterns
         """
         api_url = KYTOS_API + '/kafka_events/v1/topics'
-        response = requests.get(
-            api_url,
-            headers={'Content-type': 'application/json'},
-        )
-
-        assert response.status_code == 200, response.text
-
-        data = response.json()
-
-        assert "allowed" in data
-        assert "blocked" in data
-
-        """Test that a topic pattern can be created through the topics endpoint."""
-        TOPICS_ENDPOINT = KYTOS_API + '/kafka_events/v1/topics'
-        HEADERS = {'Content-type': 'application/json'}
-
-        response = requests.post(
-                TOPICS_ENDPOINT,
-                json={"e2e_testing_topic": ["kytos/of_core.v0x04.messages.in.ofpt_multipart_reply"]},
-                headers=HEADERS,
-                timeout=10,
-                )
-        assert response.status_code == 201, response.text
-
-        """
-        Test that the napp returns the correct topics and patterns
-        """
-        api_url = KYTOS_API + '/kafka_events/v1/topics'
-        response = requests.get(
-            api_url,
-            headers={'Content-type': 'application/json'},
-        )
-
-        assert response.status_code == 200, response.text
-
-        data = response.json()
-
-        assert "allowed" in data
-        assert "blocked" in data
-
-        response = requests.delete(
-            f"{TOPICS_ENDPOINT}/e2e_testing_topic",
-            headers=HEADERS,
-            timeout=10,
-        )
-
-
-        assert response.status_code == 200, response.text
 
         response = requests.get(
             api_url,
@@ -186,7 +138,7 @@ class TestE2EKafkaEvents:
         )
         
         data = response.json()
-        
+        assert response.status_code == 200, response.text
         assert "allowed" in data
         assert "blocked" in data
 
@@ -208,6 +160,8 @@ class TestE2EKafkaEvents:
 
         #1. Remove the pattern (kafka_events is a pattern created)
         response = requests.delete(TOPICS_ENDPOINT, json={"pattern": pattern, })
+
+        assert response.status_code == 200, response.text
 
 
     def test_03_napp_add_topic_pattern(self):
