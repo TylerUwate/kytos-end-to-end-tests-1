@@ -121,7 +121,7 @@ class TestE2EKafkaEvents:
                             break
 
             except Exception as exc:
-                print(f"An exception occurred: {exc}")
+                assert 1==2, print("Exception found" + exc)
 
         assert found
 
@@ -139,7 +139,6 @@ class TestE2EKafkaEvents:
         assert response.status_code == 200, response.text
 
         data = response.json()
-        print("Data Response: ", data)
 
         assert "allowed" in data
         assert "blocked" in data
@@ -155,7 +154,6 @@ class TestE2EKafkaEvents:
                 timeout=10,
                 )
         assert response.status_code == 201, response.text
-        print("\n" + "Topic Added" + "\n")
 
         """
         Test that the napp returns the correct topics and patterns
@@ -169,7 +167,6 @@ class TestE2EKafkaEvents:
         assert response.status_code == 200, response.text
 
         data = response.json()
-        print("Data Response 2: ", data)
 
         assert "allowed" in data
         assert "blocked" in data
@@ -179,9 +176,7 @@ class TestE2EKafkaEvents:
             headers=HEADERS,
             timeout=10,
         )
-        print(response.status_code, response.text)
 
-        print("\n" + "Topic Deleted" + "\n")
 
         assert response.status_code == 200, response.text
 
@@ -191,7 +186,6 @@ class TestE2EKafkaEvents:
         )
         
         data = response.json()
-        print("Data Response 3: ", data)
         
         assert "allowed" in data
         assert "blocked" in data
